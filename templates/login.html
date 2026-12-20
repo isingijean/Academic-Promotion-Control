@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in | Student Promotion Decision Support</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="auth-layout">
+    {% with messages=get_flashed_messages(with_categories=true) %}
+      {% for category,message in messages %}
+        <div class="notice {{ category }}" role="status">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+    <section class="auth-shell">
+      <div class="auth-brand">
+        <div class="brand-mark large" aria-hidden="true">SP</div>
+        <div>
+          <span>Student Promotion</span>
+          <strong>Decision Support</strong>
+        </div>
+      </div>
+      <div class="login-card">
+        <div class="login-heading">
+          <span class="eyebrow">Secure portal</span>
+          <h1>Welcome back</h1>
+          <p>Sign in to access your role-based academic workspace.</p>
+        </div>
+        <form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" required autofocus>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button class="primary-button" type="submit">Sign in</button>
+        </form>
+        <p class="login-caution">Model recommendations are advisory and require official verification.</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

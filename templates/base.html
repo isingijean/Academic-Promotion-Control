@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Student Promotion Decision Support</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  {% if current_user %}
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">SP</div>
+        <div>
+          <strong>Promotion Desk</strong>
+          <span>Academic Decision System</span>
+        </div>
+      </div>
+      <nav class="side-nav">
+        <a class="nav-link active" href="#overview"><span class="nav-icon">⌂</span> Overview</a>
+
+        {% if current_user.role == "STUDENT" %}
+          <a class="nav-link" href="#modules"><span class="nav-icon">▦</span> Available Modules</a>
+          <a class="nav-link" href="#registrations"><span class="nav-icon">✓</span> My Marks</a>
+          <a class="nav-link" href="#result"><span class="nav-icon">◉</span> Promotion Result</a>
+
+        {% elif current_user.role == "LECTURER" %}
+          <a class="nav-link" href="#assigned-marks"><span class="nav-icon">▦</span> Assigned Marks</a>
+
+        {% elif current_user.role == "HOD" %}
+          <a class="nav-link" href="#create-module"><span class="nav-icon">＋</span> Create Module</a>
+          <a class="nav-link" href="#manage-modules"><span class="nav-icon">▦</span> Manage Modules</a>
+          <a class="nav-link" href="#verify-marks"><span class="nav-icon">✓</span> Verify &amp; Forward Marks</a>
+
+        {% elif current_user.role == "REGISTRAR" %}
+          <a class="nav-link" href="#create-student"><span class="nav-icon">＋</span> Students</a>
+          <a class="nav-link" href="#registrar-marks"><span class="nav-icon">📋</span> HOD-Forwarded Marks</a>
+          <a class="nav-link" href="#predictions"><span class="nav-icon">◫</span> Run Predictions</a>
+          <a class="nav-link" href="#recommendations"><span class="nav-icon">✓</span> Review Predictions</a>
+          <a class="nav-link" href="#rosters"><span class="nav-icon">▦</span> Module Roster</a>
+
+        {% elif current_user.role == "ADMIN" %}
+          <a class="nav-link" href="#admin-marks"><span class="nav-icon">📋</span> Forwarded Marks</a>
+          <a class="nav-link" href="#recommendations"><span class="nav-icon">✓</span> Published Results</a>
+          <a class="nav-link" href="#rosters"><span class="nav-icon">▦</span> Module Roster</a>
+          <a class="nav-link" href="#users"><span class="nav-icon">◎</span> User Management</a>
+          <a class="nav-link" href="#audit"><span class="nav-icon">≡</span> Audit Log</a>
+          <a class="nav-link" href="#mark-history"><span class="nav-icon">≡</span> Mark History</a>
+        {% endif %}
+      </nav>
+      <div class="sidebar-user">
+        <div class="avatar" aria-hidden="true">{{ current_user.username[:1]|upper }}</div>
+        <div class="user-meta">
+          <strong>{{ current_user.username }}</strong>
+          <span>{{ current_user.role|replace('_',' ')|title }}</span>
+        </div>
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="icon-button" type="submit" title="Log out" aria-label="Log out">↪</button>
+        </form>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <button class="menu-button" type="button" aria-label="Toggle navigation"
+                onclick="document.body.classList.toggle('nav-open')">☰</button>
+        <div>
+          <strong>Academic Promotion Control</strong>
+          <span>Secure decision-support workspace</span>
+        </div>
+        <div class="notification-wrapper">
+          <button class="notification-button" id="notification-button" type="button"
+                  aria-label="Notifications" aria-expanded="false" aria-controls="notification-menu">
+            <span aria-hidden="true">&#128276;</span>
+            {% if notifications %}<span class="notification-count">{{ notifications|length }}</span>{% endif %}
+          </button>
+          <div class="notification-menu" id="notification-menu" hidden>
+            <div class="notification-heading">
+              <strong>Notifications</strong>
+              <span>{{ notifications|length }} updates</span>
+            </div>
+            {% if notifications %}
+              {% for notification in notifications %}
+                <a class="notification-item {{ notification.kind }}" href="#{{ notification.target.lstrip('#') }}">
+                  <span class="notification-type">{{ notification.kind|title }}</span>
+                  <strong>{{ notification.title }}</strong>
+                  <span>{{ notification.detail }}</span>
+                </a>
+              {% endfor %}
+            {% else %}
+              <p class="notification-empty">No new updates.</p>
+            {% endif %}
+          </div>
+        </div>
+      </header>
+
+      <main class="main-content">
+        {% with messages=get_flashed_messages(with_categories=true) %}
+          {% for category, message in messages %}
+            <div class="notice {{ category }}" role="status">{{ message }}</div>
+          {% endfor %}
+        {% endwith %}
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+  <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
+  {% endif %}
+</body>
+</html>

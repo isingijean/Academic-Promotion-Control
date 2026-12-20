@@ -1,0 +1,924 @@
+{% extends "base.html" %}
+{% block content %}
+
+{# ======= PAGE HEADER ======= #}
+<section id="overview" class="page-header" data-panel="overview">
+  <div>
+    <span class="eyebrow">Workspace overview</span>
+    <h1>{{ role|replace('_',' ')|title }} Dashboard</h1>
+    <p>Manage your assigned academic promotion responsibilities.</p>
+  </div>
+</section>
+
+{% if role != "STUDENT" and counts %}
+<section class="metric-grid" data-panel="overview" aria-label="Dashboard summary">
+  <article class="metric-card"><span>Active users</span><strong>{{ counts.users }}</strong></article>
+  <article class="metric-card"><span>Students</span><strong>{{ counts.students }}</strong></article>
+  <article class="metric-card"><span>Modules</span><strong>{{ counts.modules }}</strong></article>
+  <article class="metric-card"><span>Pending review</span><strong>{{ counts.pending }}</strong></article>
+</section>
+{% endif %}
+
+{# =====================================================================
+   STUDENT VIEW
+   ===================================================================== #}
+{% if role == "STUDENT" %}
+  {% if not student %}
+    <div class="card section-card"><p>Your student profile has not been set up yet. Contact the Registrar.</p></div>
+  {% else %}
+
+    {# --- Available modules to register --- #}
+    <section id="modules" class="card section-card" data-panel="modules">
+      <h2>Available modules</h2>
+      {% if eligible_modules %}
+        {% for m in eligible_modules %}
+          <article class="module-card">
+            <div class="module-card-heading">
+              <div><span class="module-code">{{ m.code }}</span><h3>{{ m.title }}</h3></div>
+              <span>{{ m.credits }} credits</span>
+            </div>
+            <div class="module-mark-row">
+              <form method="post" action="{{ url_for('register_module') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="module_id" value="{{ m.id }}">
+                <button type="submit">Register</button>
+              </form>
+            </div>
+          </article>
+        {% endfor %}
+      {% else %}
+        <p class="muted">No eligible unregistered modules.</p>
+      {% endif %}
+    </section>
+
+    {# --- My marks per module --- #}
+    <section id="registrations" class="card section-card" data-panel="registrations">
+      <h2>My module marks</h2>
+      {% if published %}
+        {# Marks are visible once at least one prediction is published #}
+        {% if student_modules %}
+          {% for module in student_modules %}
+            <article class="module-card">
+              <div class="module-card-heading">
+                <div>
+                  <span class="module-code">{{ module.code }}</span>
+                  <h3>{{ module.title }}</h3>
+                </div>
+              </div>
+              {% for r in module.rows %}
+                <div class="module-mark-row student-mark-row">
+                  <span class="mark-label">CAT</span>
+                  <span class="mark-value">{{ "%.2f"|format(r.cat) if r.cat is not none else '—' }}</span>
+                  <span class="mark-label">SA</span>
+                  <span class="mark-value">{{ "%.2f"|format(r.exam) if r.exam is not none else '—' }}</span>
+                  <span class="mark-label">Attendance</span>
+                  <span class="mark-value">{% if r.attendance is not none %}{{ "%.2f"|format(r.attendance) }}%{% else %}—{% endif %}</span>
+                  <span class="mark-label">Final</span>
+                  <span class="mark-value {% if r.final_score is not none %}{% if r.final_score >= 50 %}mark-pass{% else %}mark-fail{% endif %}{% endif %}">
+                    {{ "%.2f"|format(r.final_score) if r.final_score is not none else '—' }}
+                  </span>
+                  <span class="mark-status-pill status-{{ (r.status or 'DRAFT')|lower|replace('_','-') }}">
+                    {{ r.status or 'DRAFT' }}
+                  </span>
+                  {% if r.returned_reason %}
+                    <span class="return-reason">{{ r.returned_reason }}</span>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </article>
+          {% endfor %}
+        {% else %}
+          <p class="muted">No module registrations found.</p>
+        {% endif %}
+      {% else %}
+        <div class="holding">
+          <strong>Marks pending.</strong> Your marks and promotion recommendation are being processed
+          and will appear here once the Administrator has published your result.
+        </div>
+      {% endif %}
+    </section>
+
+    {# --- Published promotion result --- #}
+    {% if published %}
+    <section id="result" class="card section-card result-card" data-panel="result">
+      <h2>Promotion result</h2>
+      {% for p in published %}
+        <div class="published-prediction">
+          <p>
+            <span class="outcome-badge outcome-{{ p.outcome_class }}">{{ p.outcome }}</span>
+            <span class="muted"> — approved {{ p.approved_at }}</span>
+          </p>
+          <div class="probability-list" aria-label="Prediction probabilities">
+            {% for score in p.score_entries %}
+              <span class="probability-chip {% if score.selected %}selected{% endif %}">
+                {{ score.label }}: <strong>{{ "%.1f"|format(score.percentage) }}%</strong>
+                {% if score.selected %}<small>Selected</small>{% endif %}
+              </span>
+            {% endfor %}
+          </div>
+          {% if p.justification %}
+            <p class="decision-note"><strong>Decision justification:</strong> {{ p.justification }}</p>
+          {% endif %}
+          {% if p.reviewer_note %}
+            <p class="decision-note"><strong>Review note:</strong> {{ p.reviewer_note }}</p>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+  {% endif %}
+{% endif %}
+
+
+{# =====================================================================
+   LECTURER VIEW
+   ===================================================================== #}
+{% if role == "LECTURER" %}
+  <section id="assigned-marks" class="card section-card" data-panel="assigned-marks">
+    <h2>Assigned module marks</h2>
+    <p class="muted workflow-hint">Enter CAT (0–40), SA (0–60), and Attendance (0–100%) for each student, then submit to HOD for verification.</p>
+
+    {% if lecturer_modules %}
+      {% for module in lecturer_modules %}
+        <article class="module-card">
+          <div class="module-card-heading">
+            <div><span class="module-code">{{ module.code }}</span><h3>{{ module.title }}</h3></div>
+          </div>
+
+          {% for r in module.rows %}
+            {% set editable = r.status in [none, 'DRAFT', 'RETURNED'] %}
+            <form class="module-mark-row" method="post"
+                  action="{{ url_for('save_result', enrollment_id=r.enrollment_id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <strong class="student-id-col">{{ r.student_id }}</strong>
+
+              <label class="inline-label">CAT
+                <input name="cat" type="number" min="0" max="40" step="0.01"
+                       value="{{ r.cat or '' }}"
+                       {% if not editable %}disabled{% endif %}>
+              </label>
+              <label class="inline-label">SA
+                <input name="exam" type="number" min="0" max="60" step="0.01"
+                       value="{{ r.exam or '' }}"
+                       {% if not editable %}disabled{% endif %}>
+              </label>
+              <label class="inline-label">Attendance %
+                <input name="attendance" type="number" min="0" max="100" step="0.01"
+                       value="{{ r.attendance or '' }}"
+                       {% if not editable %}disabled{% endif %}>
+              </label>
+
+              <span class="final-display">
+                Final: <strong>
+                  {% if r.cat is not none and r.exam is not none %}
+                    {{ "%.2f"|format(r.cat + r.exam) }}
+                  {% else %}—{% endif %}
+                </strong>
+              </span>
+
+              <span class="mark-status-pill status-{{ (r.status or 'DRAFT')|lower|replace('_','-') }}">
+                {{ r.status or 'DRAFT' }}
+              </span>
+
+              {% if r.returned_reason %}
+                <span class="return-reason">{{ r.returned_reason }}</span>
+              {% endif %}
+
+              {% if editable %}
+                <div class="row-actions">
+                  <button name="action" value="draft" type="submit" class="secondary-button">Save Draft</button>
+                  <button name="action" value="submit" type="submit">Submit to HOD</button>
+                </div>
+              {% else %}
+                <span class="muted read-only-label">Read-only</span>
+              {% endif %}
+            </form>
+          {% endfor %}
+        </article>
+      {% endfor %}
+    {% else %}
+      <p class="muted">No modules are assigned to you yet.</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+
+{# =====================================================================
+   HOD VIEW
+   ===================================================================== #}
+{% if role == "HOD" %}
+
+  {# Create module #}
+  <section id="create-module" class="card section-card" data-panel="create-module">
+    <h2>Create departmental module</h2>
+    <form method="post" action="{{ url_for('create_module') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="grid">
+        <label>Code<input name="code" required></label>
+        <label>Title<input name="title" required></label>
+        <label>Credits<input name="credits" type="number" min="0" required></label>
+        <label>Level<input name="level" type="number" min="1" required></label>
+        <label>Academic year<input name="academic_year" value="2025/2026" required></label>
+        <label>Lecturer
+          <select name="lecturer_id" required>
+            {% for u in users if u.role == 'LECTURER' and u.department_id == current_user.department_id %}
+              <option value="{{ u.id }}">{{ u.username }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+      <label><input name="compulsory" type="checkbox" checked> Compulsory module</label>
+      <button type="submit">Create module</button>
+    </form>
+  </section>
+
+  {# Manage modules #}
+  <section id="manage-modules" class="card section-card" data-panel="manage-modules">
+    <h2>Manage departmental modules</h2>
+    {% for m in modules %}
+      <article class="module-card">
+        <div class="module-card-heading">
+          <div><span class="module-code">{{ m.code }}</span><h3>{{ m.title }}</h3></div>
+          <span>Level {{ m.level }}</span>
+        </div>
+        <form class="module-mark-row" method="post" action="{{ url_for('update_module', module_id=m.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label class="inline-label">Code<input name="code" value="{{ m.code }}" required></label>
+          <label class="inline-label">Title<input name="title" value="{{ m.title }}" required></label>
+          <label class="inline-label">Credits<input name="credits" type="number" min="0" value="{{ m.credits }}" required></label>
+          <label class="inline-label">Level<input name="level" type="number" min="1" value="{{ m.level }}" required></label>
+          <label class="inline-label">Year<input name="academic_year" value="{{ m.academic_year }}" required></label>
+          <select name="lecturer_id" required>
+            {% for u in users if u.role == 'LECTURER' and u.department_id == current_user.department_id %}
+              <option value="{{ u.id }}" {% if u.id == m.lecturer_id %}selected{% endif %}>{{ u.username }}</option>
+            {% endfor %}
+          </select>
+          <label><input name="compulsory" type="checkbox" {% if m.compulsory %}checked{% endif %}> Compulsory</label>
+          <button type="submit">Update</button>
+        </form>
+      </article>
+    {% else %}
+      <p class="muted">No departmental modules.</p>
+    {% endfor %}
+  </section>
+
+  {# Verify and forward marks #}
+  <section id="verify-marks" class="card section-card" data-panel="verify-marks">
+    <h2>Verify and forward marks to Registrar</h2>
+    <p class="muted workflow-hint">
+      Step 2 of 4 — Review submitted marks per module. Forward verified marks to the Registrar,
+      or return them to the Lecturer for correction.
+    </p>
+
+    {% if hod_modules %}
+      {% for module in hod_modules %}
+        <article class="module-card">
+          <div class="module-card-heading">
+            <div><span class="module-code">{{ module.code }}</span><h3>{{ module.title }}</h3></div>
+          </div>
+
+          {% for r in module.rows %}
+            <div class="module-mark-row hod-mark-row">
+              <strong class="student-id-col">{{ r.student_id }}</strong>
+              <span>CAT <strong>{{ "%.2f"|format(r.cat) if r.cat is not none else '—' }}</strong></span>
+              <span>SA <strong>{{ "%.2f"|format(r.exam) if r.exam is not none else '—' }}</strong></span>
+              <span>Attendance <strong>{% if r.attendance is not none %}{{ "%.2f"|format(r.attendance) }}%{% else %}—{% endif %}</strong></span>
+              <span>Attendance <strong>{% if r.attendance is not none %}{{ "%.2f"|format(r.attendance) }}%{% else %}—{% endif %}</strong></span>
+              <span>Final <strong>
+                {% if r.cat is not none and r.exam is not none %}
+                  {{ "%.2f"|format(r.cat + r.exam) }}
+                {% else %}—{% endif %}
+              </strong></span>
+              <span class="mark-status-pill status-{{ r.status|lower|replace('_','-') }}">{{ r.status }}</span>
+              {% if r.returned_reason %}
+                <span class="return-reason">{{ r.returned_reason }}</span>
+              {% endif %}
+
+              {% set can_act = r.status == 'SUBMITTED' or (r.status == 'RETURNED' and r.returned_to == 'HOD') %}
+              {% if can_act %}
+                <div class="action-stack">
+                  <form method="post" action="{{ url_for('hod_result_action', result_id=r.id, action='forward') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit">✓ Forward to Registrar</button>
+                  </form>
+                  <form method="post" action="{{ url_for('hod_result_action', result_id=r.id, action='return') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input name="reason" required placeholder="Correction reason…">
+                    <button type="submit" class="secondary-button">↩ Return to Lecturer</button>
+                  </form>
+                </div>
+              {% endif %}
+            </div>
+          {% endfor %}
+        </article>
+      {% endfor %}
+    {% else %}
+      <p class="muted">No marks submitted for your department yet.</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+
+{# =====================================================================
+   REGISTRAR VIEW
+   ===================================================================== #}
+{% if role == "REGISTRAR" %}
+
+  {# Create student #}
+  <section id="create-student" class="card section-card" data-panel="create-student">
+    <h2>Create student record</h2>
+    <form method="post" action="{{ url_for('create_student') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="grid">
+        <label>Login username<input name="username" required></label>
+        <label>Password<input name="password" type="password" minlength="8" required></label>
+        <label>Student ID<input name="student_id" pattern="[0-9]{2}RP[0-9]{5}" placeholder="26RP00001" required></label>
+        <label>Department
+          <select name="department_id" required>
+            {% for d in departments %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Level<input name="level" type="number" min="1" required></label>
+        <label>Academic year<input name="academic_year" value="2025/2026" required></label>
+        <label>Semester 1 average<input name="semester_1_avg" type="number" min="0" max="100" step="0.01"></label>
+        <label>Semester 2 average<input name="semester_2_avg" type="number" min="0" max="100" step="0.01"></label>
+        <label>Attendance %<input name="attendance" type="number" min="0" max="100" step="0.01"></label>
+        <label>Previous repeats<input name="previous_repeats" type="number" min="0" value="0"></label>
+      </div>
+      <button type="submit">Create student</button>
+    </form>
+  </section>
+
+  {# HOD-forwarded marks — flat table with Predict + Forward + Return per row #}
+  <section id="registrar-marks" class="card section-card" data-panel="registrar-marks">
+    <h2>HOD-forwarded marks</h2>
+    <p class="muted workflow-hint">
+      Step 3 of 4 — Review every student's marks forwarded by the HOD.
+      Click <strong>Predict</strong> to run the ML model, then
+      <strong>Forward to Admin</strong> to send marks with the prediction result for final approval.
+      Forwarding requires a prediction to have been run first.
+    </p>
+
+    {% if registrar_marks %}
+      <div class="reg-marks-table-wrap">
+        <table class="reg-marks-table">
+          <thead>
+            <tr>
+              <th>Student</th>
+              <th>Module</th>
+              <th class="num-col">CAT</th>
+              <th class="num-col">SA</th>
+              <th class="num-col">Attendance</th>
+              <th class="num-col">Final</th>
+              <th>Status</th>
+              <th>Prediction</th>
+              <th class="action-col">Predict</th>
+              <th class="action-col">Forward to Admin</th>
+              <th class="action-col">Return to HOD</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in registrar_marks %}
+              <tr class="{% if loop.index is odd %}student-row-alt{% endif %}{% if r.status == 'RETURNED' %} row-returned{% endif %}">
+
+                <td><strong>{{ r.student_id }}</strong></td>
+
+                <td>
+                  <span class="module-code-inline">{{ r.code }}</span>
+                  <span class="module-title-small">{{ r.title }}</span>
+                </td>
+
+                <td class="num-col">{{ "%.2f"|format(r.cat) if r.cat is not none else '—' }}</td>
+                <td class="num-col">{{ "%.2f"|format(r.exam) if r.exam is not none else '—' }}</td>
+                <td class="num-col">
+                  {% if r.attendance is not none %}{{ "%.2f"|format(r.attendance) }}%{% else %}—{% endif %}
+                </td>
+
+                <td class="num-col {% if r.final_score is not none %}{% if r.final_score >= 50 %}cell-pass{% else %}cell-fail{% endif %}{% endif %}">
+                  <strong>{{ "%.2f"|format(r.final_score) if r.final_score is not none else '—' }}</strong>
+                </td>
+
+                <td>
+                  <span class="mark-status-pill status-{{ r.status|lower|replace('_','-') }}">{{ r.status }}</span>
+                  {% if r.returned_reason %}
+                    <div class="return-reason-inline">{{ r.returned_reason }}</div>
+                  {% endif %}
+                </td>
+
+                {# ── Prediction outcome + confidence + decision note ── #}
+                <td class="prediction-cell">
+                  {% if r.prediction_outcome %}
+                    <div class="pred-outcome-row">
+                      <span class="outcome-badge outcome-{{ r.prediction_outcome|lower|replace(' ','-') }}">
+                        {{ r.prediction_outcome }}
+                      </span>
+                      {% if r.top_confidence is not none %}
+                        <span class="pred-confidence">{{ r.top_confidence }}%</span>
+                      {% endif %}
+                      <span class="pred-status-tag pred-{{ (r.prediction_status or '')|lower }}">
+                        {{ r.prediction_status or '' }}
+                      </span>
+                    </div>
+                    {% if r.prediction_note %}
+                      <div class="pred-note">{{ r.prediction_note }}</div>
+                    {% endif %}
+                  {% else %}
+                    <span class="muted no-pred">No prediction yet</span>
+                  {% endif %}
+                </td>
+
+                {# ── Predict ── #}
+                <td class="action-col">
+                  <form method="post"
+                        action="{{ url_for('run_module_prediction', student_id=r.student_db_id, module_id=r.module_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn-predict">
+                      ▶ Predict
+                    </button>
+                  </form>
+                </td>
+
+                {# ── Forward to Admin ── #}
+                <td class="action-col">
+                  <form method="post"
+                        action="{{ url_for('registrar_result_action', result_id=r.id, action='forward') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn-forward"
+                            {% if not r.pending_prediction_id %}disabled title="Run prediction first before forwarding"{% endif %}>
+                      → Forward to Admin
+                    </button>
+                  </form>
+                </td>
+
+                {# ── Return to HOD ── #}
+                <td class="action-col">
+                  <form method="post"
+                        action="{{ url_for('registrar_result_action', result_id=r.id, action='return') }}"
+                        class="return-inline-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input name="reason" required
+                           placeholder="Reason…" class="reason-input">
+                    <button type="submit" class="btn-return">↩ Return</button>
+                  </form>
+                </td>
+
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">No marks forwarded from HOD at this time.</p>
+    {% endif %}
+  </section>
+
+  {# Predictions panel: run predictions per module/student #}
+  <section id="predictions" class="card section-card" data-panel="predictions">
+    <h2>Module predictions</h2>
+    <p class="muted workflow-hint">
+      Run predictions for students whose marks have been forwarded by HOD.
+      After running, confirm the prediction in the Review panel before forwarding marks to Admin.
+    </p>
+
+    {% if module_prediction_views %}
+      {% for module in module_prediction_views %}
+        <article class="module-card prediction-module-card">
+          <div class="module-card-heading">
+            <div><span class="module-code">{{ module.code }}</span><h3>{{ module.title }}</h3></div>
+          </div>
+          {% set batch_form_id = 'batch-' ~ loop.index %}
+          {% for r in module.rows %}
+            <div class="module-mark-row">
+              <strong class="student-id-col">{{ r.student_id }}</strong>
+              <span>CAT <strong>{{ "%.2f"|format(r.cat) if r.cat is not none else '—' }}</strong></span>
+              <span>SA <strong>{{ "%.2f"|format(r.exam) if r.exam is not none else '—' }}</strong></span>
+              <span>Attendance <strong>{% if r.attendance is not none %}{{ "%.2f"|format(r.attendance) }}%{% else %}—{% endif %}</strong></span>
+              <span>Final <strong>{{ "%.2f"|format(r.final_score) if r.final_score is not none else '—' }}</strong></span>
+              <span class="mark-status-pill status-{{ (r.status or 'not-submitted')|lower|replace('_','-') }}">
+                {{ r.status or 'Not submitted' }}
+              </span>
+              {% if r.status in ['HOD_FORWARDED', 'REGISTRAR_FORWARDED', 'PUBLISHED'] %}
+                <input type="checkbox" name="student_ids" value="{{ r.student_db_id }}"
+                       form="{{ batch_form_id }}" aria-label="Select {{ r.student_id }}">
+                <form method="post" action="{{ url_for('run_module_prediction', student_id=r.student_db_id, module_id=r.module_id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit">▶ Predict</button>
+                </form>
+              {% else %}
+                <span class="status-text stale">Marks not yet forwarded</span>
+              {% endif %}
+            </div>
+          {% endfor %}
+          <form id="{{ batch_form_id }}" method="post"
+                action="{{ url_for('run_module_batch_predictions', module_id=module.rows[0].module_id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="secondary-button">▶ Run batch for selected</button>
+          </form>
+        </article>
+      {% else %}
+        <p class="muted">No module registrations found.</p>
+      {% endfor %}
+    {% endif %}
+  </section>
+
+  {# Review / confirm predictions #}
+  <section id="recommendations" class="card section-card" data-panel="recommendations">
+    <h2>Review and confirm predictions</h2>
+    <p class="muted workflow-hint">
+      Confirm predictions with supporting evidence before forwarding marks to Admin.
+      Confirmed predictions are locked for Admin verification.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Student</th><th>Outcome</th><th>Status</th><th>Probabilities</th>
+          <th>Notes</th><th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in predictions %}
+          <tr>
+            <td><strong>{{ p.student_id }}</strong></td>
+            <td><span class="outcome-badge outcome-{{ p.outcome_class }}">{{ p.outcome }}</span></td>
+            <td>
+              <span class="mark-status-pill status-{{ p.status|lower }}">{{ p.status }}</span>
+              {% if p.publication_status == 'PUBLISHED' %}
+                <span class="mark-status-pill status-published">PUBLISHED</span>
+              {% endif %}
+            </td>
+            <td>
+              <div class="probability-list">
+                {% for score in p.score_entries %}
+                  <span class="probability-chip {% if score.selected %}selected{% endif %}">
+                    {{ score.label }}: <strong>{{ "%.1f"|format(score.percentage) }}%</strong>
+                    {% if score.selected %}<small>✓</small>{% endif %}
+                  </span>
+                {% endfor %}
+              </div>
+            </td>
+            <td>
+              {% if p.reviewer_note %}<span class="decision-note">{{ p.reviewer_note }}</span>
+              {% elif p.justification %}<span class="decision-note">{{ p.justification }}</span>
+              {% else %}<span class="muted">—</span>{% endif %}
+            </td>
+            <td>
+              {% if p.status == 'PENDING' %}
+                <div class="action-stack">
+                  <form method="post" action="{{ url_for('prediction_action', prediction_id=p.id, action='confirm') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input name="note" required placeholder="Verification evidence…">
+                    <button type="submit">✓ Confirm</button>
+                  </form>
+                  <form method="post" action="{{ url_for('prediction_action', prediction_id=p.id, action='return') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input name="note" required placeholder="Return reason…">
+                    <button type="submit" class="secondary-button">↩ Return</button>
+                  </form>
+                </div>
+              {% elif p.status == 'CONFIRMED' %}
+                <span class="status-text published">Confirmed — awaiting Admin</span>
+              {% elif p.status == 'PUBLISHED' %}
+                <span class="status-text published">Published</span>
+              {% elif p.status == 'RETURNED' %}
+                <span class="status-text returned">Returned — rerun needed</span>
+              {% elif p.status == 'STALE' %}
+                <span class="status-text stale">Stale — rerun prediction</span>
+              {% else %}
+                <span class="muted">{{ p.status }}</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="muted">No predictions yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {# Module roster #}
+  <section id="rosters" class="card section-card" data-panel="rosters">
+    <h2>Module registration roster</h2>
+    {% for module in module_prediction_views %}
+      <article class="module-card">
+        <div class="module-card-heading">
+          <div><span class="module-code">{{ module.code }}</span><h3>{{ module.title }}</h3></div>
+          <span>Level {{ module.rows[0].level }} · {{ module.rows[0].academic_year }}</span>
+        </div>
+        {% for r in module.rows %}
+          <div class="module-mark-row">
+            <strong class="student-id-col">{{ r.student_id }}</strong>
+            <span>CAT <strong>{{ "%.2f"|format(r.cat) if r.cat is not none else '—' }}</strong></span>
+            <span>SA <strong>{{ "%.2f"|format(r.exam) if r.exam is not none else '—' }}</strong></span>
+            <span>Attendance <strong>{% if r.attendance is not none %}{{ "%.2f"|format(r.attendance) }}%{% else %}—{% endif %}</strong></span>
+            <span>Final <strong>{{ "%.2f"|format(r.final_score) if r.final_score is not none else '—' }}</strong></span>
+            <span class="mark-status-pill status-{{ (r.status or 'not-submitted')|lower|replace('_','-') }}">
+              {{ r.status or 'Not submitted' }}
+            </span>
+          </div>
+        {% endfor %}
+      </article>
+    {% else %}
+      <p class="muted">No module registrations.</p>
+    {% endfor %}
+  </section>
+{% endif %}
+
+
+{# =====================================================================
+   ADMIN VIEW
+   ===================================================================== #}
+{% if role == "ADMIN" %}
+
+  {# ── Registrar-forwarded marks table: Predict / Publish / Revert ── #}
+  <section id="admin-marks" class="card section-card" data-panel="admin-marks">
+    <h2>Registrar-forwarded marks</h2>
+    <p class="muted workflow-hint">
+      Final step — Run your own independent prediction for each student, compare it with the
+      Registrar's prediction if available, then <strong>Publish</strong>. Publication does not
+      require a Registrar confirmation.
+      Use <strong>Revert</strong> to send marks back to the Registrar if something is wrong.
+    </p>
+
+    {% if admin_marks %}
+      <div class="reg-marks-table-wrap">
+        <table class="reg-marks-table">
+          <thead>
+            <tr>
+              <th>Student</th>
+              <th>Module</th>
+              <th class="num-col">CAT</th>
+              <th class="num-col">SA</th>
+              <th class="num-col">Attendance</th>
+              <th class="num-col">Final</th>
+              <th>Registrar prediction</th>
+              <th class="action-col">Predict</th>
+              <th class="action-col">Publish</th>
+              <th class="action-col">Revert</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in admin_marks %}
+              <tr class="{% if loop.index is odd %}student-row-alt{% endif %}">
+                <td><strong>{{ r.student_id }}</strong></td>
+                <td>
+                  <span class="module-code-inline">{{ r.code }}</span>
+                  <span class="module-title-small">{{ r.title }}</span>
+                </td>
+                <td class="num-col">{{ "%.2f"|format(r.cat) if r.cat is not none else '—' }}</td>
+                <td class="num-col">{{ "%.2f"|format(r.exam) if r.exam is not none else '—' }}</td>
+                <td class="num-col {% if r.final_score is not none %}{% if r.final_score >= 50 %}cell-pass{% else %}cell-fail{% endif %}{% endif %}">
+                  <strong>{{ "%.2f"|format(r.final_score) if r.final_score is not none else '—' }}</strong>
+                </td>
+
+                {# Registrar's confirmed prediction outcome #}
+                <td>
+                  {% if r.registrar_outcome %}
+                    <span class="outcome-badge outcome-{{ r.registrar_outcome|lower|replace(' ','-') }}">
+                      {{ r.registrar_outcome }}
+                    </span>
+                    {% if r.registrar_note %}
+                      <div class="registrar-note-small">{{ r.registrar_note }}</div>
+                    {% endif %}
+                  {% else %}
+                    <span class="muted">No prediction yet</span>
+                  {% endif %}
+                </td>
+
+                {# ── Predict ── #}
+                <td class="action-col">
+                  <form method="post"
+                        action="{{ url_for('run_module_prediction', student_id=r.student_db_id, module_id=r.module_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn-predict">▶ Predict</button>
+                  </form>
+                </td>
+
+                {# ── Publish ── #}
+                <td class="action-col">
+                  <form method="post"
+                        action="{{ url_for('admin_publish_result', result_id=r.id) }}"
+                        class="publish-inline-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input name="justification" required placeholder="Justification…" class="reason-input">
+                    <button type="submit" class="btn-publish">
+                      ✓ Publish
+                    </button>
+                  </form>
+                </td>
+
+                {# ── Revert ── #}
+                <td class="action-col">
+                  <form method="post"
+                        action="{{ url_for('admin_revert_result', result_id=r.id) }}"
+                        class="return-inline-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input name="reason" required placeholder="Reason…" class="reason-input">
+                    <button type="submit" class="btn-return">↩ Revert</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">No marks forwarded from Registrar at this time.</p>
+    {% endif %}
+  </section>
+
+  {# ── Published results — unpublish only ── #}
+  <section id="recommendations" class="card section-card" data-panel="recommendations">
+    <h2>Published results</h2>
+    <p class="muted workflow-hint">
+      All published promotion results. You can unpublish a result if a correction is needed —
+      this hides it from the student until it is re-published.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Student</th><th>Outcome</th><th>Probabilities</th>
+          <th>Status</th><th>Justification</th><th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in predictions %}
+          <tr>
+            <td><strong>{{ p.student_id }}</strong></td>
+            <td><span class="outcome-badge outcome-{{ p.outcome_class }}">{{ p.outcome }}</span></td>
+            <td>
+              <div class="probability-list">
+                {% for score in p.score_entries %}
+                  <span class="probability-chip {% if score.selected %}selected{% endif %}">
+                    {{ score.label }}: <strong>{{ "%.1f"|format(score.percentage) }}%</strong>
+                    {% if score.selected %}<small>✓</small>{% endif %}
+                  </span>
+                {% endfor %}
+              </div>
+            </td>
+            <td>
+              <span class="mark-status-pill status-{{ p.status|lower }}">{{ p.status }}</span>
+              {% if p.publication_status == 'PUBLISHED' %}
+                <span class="mark-status-pill status-published">PUBLISHED</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if p.justification %}<span class="decision-note">{{ p.justification }}</span>
+              {% elif p.reviewer_note %}<span class="decision-note">{{ p.reviewer_note }}</span>
+              {% else %}<span class="muted">—</span>{% endif %}
+            </td>
+            <td>
+              {% if p.status == 'PUBLISHED' %}
+                <form method="post"
+                      action="{{ url_for('prediction_action', prediction_id=p.id, action='unpublish') }}"
+                      class="return-inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input name="justification" required placeholder="Reason to unpublish…" class="reason-input">
+                  <button type="submit" class="btn-return">↩ Unpublish</button>
+                </form>
+              {% elif p.status == 'CONFIRMED' %}
+                <span class="status-text waiting">Confirmed — pending publish</span>
+              {% elif p.status == 'PENDING' %}
+                <span class="status-text waiting">Awaiting Registrar confirmation</span>
+              {% elif p.status == 'STALE' %}
+                <span class="status-text stale">Stale</span>
+              {% elif p.status == 'RETURNED' %}
+                <span class="status-text returned">Returned</span>
+              {% else %}
+                <span class="muted">{{ p.status }}</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="muted">No predictions on record.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {# Module roster #}
+  <section id="rosters" class="card section-card" data-panel="rosters">
+    <h2>Module registration roster</h2>
+    {% for module in module_prediction_views %}
+      <article class="module-card">
+        <div class="module-card-heading">
+          <div><span class="module-code">{{ module.code }}</span><h3>{{ module.title }}</h3></div>
+          <span>Level {{ module.rows[0].level }} · {{ module.rows[0].academic_year }}</span>
+        </div>
+        {% for r in module.rows %}
+          <div class="module-mark-row">
+            <strong class="student-id-col">{{ r.student_id }}</strong>
+            <span>CAT <strong>{{ "%.2f"|format(r.cat) if r.cat is not none else '—' }}</strong></span>
+            <span>SA <strong>{{ "%.2f"|format(r.exam) if r.exam is not none else '—' }}</strong></span>
+            <span>Final <strong>{{ "%.2f"|format(r.final_score) if r.final_score is not none else '—' }}</strong></span>
+            <span class="mark-status-pill status-{{ (r.status or 'not-submitted')|lower|replace('_','-') }}">
+              {{ r.status or 'Not submitted' }}
+            </span>
+          </div>
+        {% endfor %}
+      </article>
+    {% else %}
+      <p class="muted">No module registrations.</p>
+    {% endfor %}
+  </section>
+
+  {# User management #}
+  <section id="users" class="card section-card" data-panel="users">
+    <h2>Create user</h2>
+    <form method="post" action="{{ url_for('create_user') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="grid">
+        <label>Username<input name="username" required></label>
+        <label>Password<input name="password" type="password" minlength="8" required></label>
+        <label>Role
+          <select name="role">
+            <option>ADMIN</option><option>REGISTRAR</option>
+            <option>HOD</option><option>LECTURER</option><option>STUDENT</option>
+          </select>
+        </label>
+        <label>Department
+          <select name="department_id">
+            <option value="">None</option>
+            {% for d in departments %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <button>Create user</button>
+    </form>
+  </section>
+
+  <section class="card section-card" data-panel="users">
+    <h2>All users</h2>
+    <table>
+      <thead><tr><th>Username</th><th>Role</th><th>Active</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for u in users %}
+          <tr>
+            <td>{{ u.username }}</td>
+            <td>{{ u.role }}</td>
+            <td>{{ '✓' if u.active else '✗' }}</td>
+            <td>
+              <form method="post" action="{{ url_for('toggle_user', user_id=u.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="secondary-button">{{ 'Deactivate' if u.active else 'Activate' }}</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {# Audit log #}
+  <section id="audit" class="card section-card" data-panel="audit">
+    <h2>Audit log</h2>
+    <table>
+      <thead><tr><th>User ID</th><th>Action</th><th>Entity</th><th>Time</th></tr></thead>
+      <tbody>
+        {% for a in audit_logs %}
+          <tr>
+            <td>{{ a.user_id }}</td>
+            <td>{{ a.action }}</td>
+            <td>{{ a.entity }} {{ a.entity_id }}</td>
+            <td>{{ a.created_at }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="muted">No audit entries.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {# Mark change history #}
+  <section id="mark-history" class="card section-card" data-panel="mark-history">
+    <h2>Mark change history</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Enrollment</th><th>Changed by</th><th>Old CAT/SA/Attendance</th>
+          <th>New CAT/SA/Attendance</th><th>Status</th><th>Time</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in mark_changes %}
+          <tr>
+            <td>{{ m.enrollment_id }}</td>
+            <td>{{ m.changed_username }}</td>
+            <td>{{ "%.2f"|format(m.old_cat) if m.old_cat is not none else '—' }} / {{ "%.2f"|format(m.old_exam) if m.old_exam is not none else '—' }} / {% if m.old_attendance is not none %}{{ "%.2f"|format(m.old_attendance) }}%{% else %}—{% endif %}</td>
+            <td>{{ "%.2f"|format(m.new_cat) if m.new_cat is not none else '—' }} / {{ "%.2f"|format(m.new_exam) if m.new_exam is not none else '—' }} / {% if m.new_attendance is not none %}{{ "%.2f"|format(m.new_attendance) }}%{% else %}—{% endif %}</td>
+            <td>{{ m.new_status }}
+              {% if m.returned_reason or m.reason %}
+                <br><span class="return-reason">{{ m.returned_reason or m.reason }}</span>
+              {% endif %}
+            </td>
+            <td>{{ m.created_at }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="muted">No mark changes recorded.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+{% endif %}
+{% endblock %}

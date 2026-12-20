@@ -1,0 +1,24 @@
+{
+  "version": "1.0",
+  "algorithm": "ExtraTrees",
+  "features": [
+    "semester_1_avg",
+    "semester_2_avg",
+    "attendance",
+    "registered_modules",
+    "passed_modules",
+    "failed_modules",
+    "registered_credits",
+    "earned_credits",
+    "core_modules_failed",
+    "reassessment_modules",
+    "previous_repeats"
+  ],
+  "sklearn": "1.10.0",
+  "evaluated": "2026-12-17",
+  "test_metrics": {
+    "macro_f1": 0.9111111111111111,
+    "balanced_accuracy": 0.8666666666666667,
+    "accuracy": 0.9714285714285714
+  }
+}
